@@ -72,11 +72,13 @@ defmodule DtuApp.Notifications.SunDown.Detection do
   end
 
   @doc """
-  Sunset gate: returns `true` iff the user's fleet should be
-  considered idle AND the current instant is inside the user's
-  local "night" window (past today's sunset OR before today's
-  sunrise). A daily summary fired at noon (under cloud cover) is
-  the wrong signal — that's `YieldAnomaly`'s job.
+  Sunset gate: returns `true` iff the current instant is at or
+  after today's (user-local date) sunset. A daily summary fired at
+  noon (under cloud cover) is the wrong signal — that's
+  `YieldAnomaly`'s job. The gate deliberately has no "before
+  sunrise" leg: between local midnight and sunrise the local date
+  is already the new day, and arming there would summarise a day
+  with no production yet.
 
   Uses the user's local calendar date (via `tz_offset_seconds`)
   rather than `DateTime.to_date(now)` (UTC date) for the sunset
@@ -121,13 +123,12 @@ defmodule DtuApp.Notifications.SunDown.Detection do
         local_date = DateTime.to_date(DateTime.add(now, offset || 0, :second))
 
         case DtuApp.SunCalc.sunrise_sunset_utc(lat, lon, local_date) do
-          {%DateTime{} = sunrise, %DateTime{} = sunset} ->
-            past_sunset_gate(now, sunrise, sunset)
+          {%DateTime{}, %DateTime{} = sunset} ->
+            past_sunset_gate(now, sunset)
 
           # Polar day (`{_, nil}`), polar night (`{nil, _}`) and
-          # unknown shapes: missing one of the bounds — can't
-          # decide whether `now` is in night, conservatively
-          # block the fire rather than guess.
+          # unknown shapes: sunset unknown for the local date, so
+          # conservatively block the fire rather than guess.
           _ ->
             false
         end
@@ -164,28 +165,13 @@ defmodule DtuApp.Notifications.SunDown.Detection do
     end
   end
 
-  # Decide whether `now` falls inside the user's local "night"
-  # window for the day the user is experiencing. A user is in
-  # night iff they're past today's sunset OR before today's
-  # sunrise. The pre-fix version only checked sunset and used
-  # the UTC date — which left a hole for positive-offset users
-  # in the small hours (UTC late evening = local past-midnight,
-  # which is technically still the night following yesterday's
-  # sunset) and a regression for negative-offset users in UTC
-  # morning (= local late evening of the previous day, which
-  # is well past local sunset). Using both bounds + the user's
-  # local date closes both gaps without changing behaviour for
-  # the well-formed "user is in daylight" case.
-  defp past_sunset_gate(now, sunrise, sunset) do
-    cond do
-      DateTime.compare(now, sunset) in [:gt, :eq] ->
-        true
-
-      DateTime.compare(now, sunrise) == :lt ->
-        true
-
-      true ->
-        false
-    end
+  # Decide whether `now` is past today's (local date) sunset. Only
+  # the sunset bound counts: a "before sunrise" leg would also be
+  # true between local midnight and sunrise, which arms the idle
+  # timer for the *new* local day before it has any production, and
+  # the resulting 0 kWh / 0 W summary locks out that day's real
+  # sunset fire (see the SunDown Shelly midnight regression).
+  defp past_sunset_gate(now, sunset) do
+    DateTime.compare(now, sunset) in [:gt, :eq]
   end
 end
