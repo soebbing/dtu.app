@@ -227,7 +227,7 @@ defmodule DtuApp.Devices.Stats.ProductionStats do
         Repo.exists?(
           from r in Reading,
             where:
-              r.dtu_id in ^dtu_ids and
+              r.dtu_id in ^dtu_ids and r.power_type == "production" and
                 r.inserted_at >= ^today_start and r.inserted_at <= ^today_end
         )
 

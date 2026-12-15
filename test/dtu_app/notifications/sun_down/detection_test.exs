@@ -167,20 +167,37 @@ defmodule DtuApp.Notifications.SunDown.DetectionTest do
     # fire date in `Notifications.SunDown`.
     test "is true for a negative-offset user in their local evening (UTC morning)" do
       user = user_fixture()
-      # LA: ~34.05°N, ~-118.24°E (negative longitude)
+      # LA: ~34.05°N, ~-118.24°E (negative longitude), PDT (UTC-7)
       :ok = Accounts.update_user_location(user, %{latitude: 34.05, longitude: -118.24})
+      :ok = Accounts.update_user_tz_offset(user, -25_200)
       user = Repo.get!(User, user.id)
 
       # UTC Sep 15 03:00 = PDT Sep 14 20:00. PDT sunset on Sep 14
-      # is around UTC Sep 15 02:30 (PDT 19:30), so the user is
-      # ~30 minutes past local sunset.
+      # is UTC Sep 15 02:06, so the user is ~55 minutes past local
+      # sunset.
       now = ~U[2026-09-15 03:00:00Z]
       assert Detection.past_sunset?(user.id, now) == true
+    end
+
+    # Regression (Shelly midnight fire): a CEST user at 00:30 local
+    # on Sep 15 (UTC Sep 14 22:30) is before today's sunrise. The
+    # old "before sunrise" leg returned true here and armed the
+    # idle timer for the new local day, producing a 0 kWh summary.
+    # The gate must wait for today's sunset.
+    test "is false for a positive-offset user just after local midnight (before sunrise)" do
+      user = user_fixture()
+      :ok = Accounts.update_user_location(user, %{latitude: 52.5, longitude: 13.4})
+      :ok = Accounts.update_user_tz_offset(user, 7200)
+      user = Repo.get!(User, user.id)
+
+      now = ~U[2026-09-14 22:30:00Z]
+      assert Detection.past_sunset?(user.id, now) == false
     end
 
     test "is false for a negative-offset user in their local mid-afternoon (UTC late evening)" do
       user = user_fixture()
       :ok = Accounts.update_user_location(user, %{latitude: 34.05, longitude: -118.24})
+      :ok = Accounts.update_user_tz_offset(user, -25_200)
       user = Repo.get!(User, user.id)
 
       # UTC Sep 15 22:00 = PDT Sep 15 15:00 — mid-afternoon local,

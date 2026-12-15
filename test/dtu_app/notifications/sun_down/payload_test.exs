@@ -288,6 +288,30 @@ defmodule DtuApp.Notifications.SunDown.PayloadTest do
       assert Payload.build_payload(user, Date.utc_today(), 0) == nil
     end
 
+    test "returns nil when only a Shelly consumption row exists today (DTU + Shelly user, DTU silent)" do
+      # Regression: a Shelly Plus 3EM publishes continuously, so its
+      # `power_type: "consumption"` rows keep landing all night. Those
+      # rows used to count as "readings today", so at local midnight
+      # `build_payload/3` returned a 0 kWh / 0 W payload for the new
+      # day and the producer locked the day's `sun_down_fires` row
+      # before the real sunset fire. Consumption rows must not count.
+      user = DtuApp.AccountsFixtures.user_fixture()
+      dtu = DtuApp.DevicesFixtures.device_fixture(user, %{name: "Shelly"})
+
+      {:ok, _} =
+        DtuApp.Devices.create_reading(%{
+          dtu_id: dtu.id,
+          inverter_serial: "em:0",
+          mppt_index: 0,
+          power_type: "consumption",
+          ac_power: nil,
+          consumption_power: 300.0,
+          inserted_at: reading_within_today_local(60)
+        })
+
+      assert Payload.build_payload(user, Date.utc_today(), 0) == nil
+    end
+
     test "today_yield_kwh is the pre-reset MAX when AhoyDTU resets yield_day at sundown" do
       # Regression: when the AhoyDTU firmware is configured with
       # `YieldDayReset = sundown`, the pre-fix query in
