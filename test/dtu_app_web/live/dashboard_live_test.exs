@@ -3862,17 +3862,10 @@ defmodule DtuAppWeb.DashboardLiveTest do
            conn: conn,
            user: user
          } do
-      # Pretend the user is in Berlin on the September solstice:
-      # CEST = UTC+2 (offset 7_200s). On 2026-09-03, SunCalc gives
-      # sunrise ≈ 05:25 UTC and sunset ≈ 18:38 UTC for Berlin.
-      # In the user's local time that's sunrise ≈ 07:25, sunset ≈ 20:38.
-      #
-      # We use a date-stable assertion here so the test isn't at
-      # the mercy of `Date.utc_today/0`. The date_local assign is
-      # "today" in the user's local zone (which is what the chart
-      # renders for), so on Sep 3 the chart-side label is the
-      # September-equinox pair; on other days the absolute times
-      # shift but the timezone shift is identical.
+      # Pretend the user is in Berlin with CEST = UTC+2 (offset
+      # 7_200s). The expected sunrise is whatever SunCalc gives for
+      # today in UTC, shifted by +2h, so the test is valid on every
+      # date rather than only in the summer.
       :ok = DtuApp.Accounts.update_user_tz_offset(user, 7_200)
 
       :ok =
@@ -3968,19 +3961,24 @@ defmodule DtuAppWeb.DashboardLiveTest do
                "absence indicates the chart didn't render sun markers"
 
       sunrise_hour_str = Enum.at(sunrise_label_match, 1)
+      sunrise_minute_str = Enum.at(sunrise_label_match, 2)
       {sunrise_hour, _} = Integer.parse(sunrise_hour_str)
+      {sunrise_minute, _} = Integer.parse(sunrise_minute_str)
 
-      # The contract: seeded tz_offset = 7_200 → the rendered
-      # label is in CEST. Sunrise UTC is ~05:25 on the September
-      # solstice, so CEST sunrise is ~07:25 — hour in [06, 08].
-      #
-      # If the seed were missing (offset = 0), the same SunCalc
-      # call would render 05:25 (UTC) — hour in [04, 06] — which
-      # the assertion below would catch as "early by 2 h".
-      assert sunrise_hour in 6..8,
-             "sunrise hour (#{sunrise_hour}) must be in CEST " <>
-               "(hour 06–08 for Berlin in September); a UTC label " <>
-               "would land in hour 04–06 and signal a missed tz seed"
+      # The contract: seeded tz_offset = 7_200 → the rendered label
+      # is today's sunrise in CEST. If the seed were missing the
+      # label would show the UTC time, 120 minutes earlier, which
+      # the ±5 minute tolerance below catches.
+      {sunrise_utc, _sunset_utc} =
+        DtuApp.SunCalc.sunrise_sunset_utc(52.520008, 13.404954, Date.utc_today())
+
+      expected_minutes = rem(sunrise_utc.hour * 60 + sunrise_utc.minute + 120, 1440)
+      rendered_minutes = sunrise_hour * 60 + sunrise_minute
+
+      assert abs(rendered_minutes - expected_minutes) <= 5,
+             "sunrise label #{sunrise_hour_str}:#{sunrise_minute_str} must be today's " <>
+               "Berlin sunrise in CEST (#{expected_minutes} minutes after midnight); " <>
+               "a UTC label would be 120 minutes earlier and signal a missed tz seed"
     end
 
     test "mount does not crash when user.tz_offset_seconds is nil (defaults to 0)", %{
